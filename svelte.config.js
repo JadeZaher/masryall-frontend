@@ -5,8 +5,8 @@ const config = {
   kit: {
     adapter: adapter(),
     alias: {
-      $components: 'src/components',
-      $utils: 'src/utils'
+      $components: 'src/lib/components',
+      $utils: 'src/lib/utils'
     }
   },  
 };

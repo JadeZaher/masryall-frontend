@@ -2,7 +2,7 @@
   import GridTile from '$components/GridTile.svelte';
   import DescriptionToggle from '$components/DescriptionToggle.svelte';
   import Icons from '$components/Icons.svelte';
-  import { getCartItems } from '../../../store.js';
+  import { getCartItems, addToCart as addToCartStore } from '../../../lib/stores/cart.svelte.js';
 
   /** @type {{data: import('./$types').PageData}} */
   let { data } = $props();
@@ -35,12 +35,15 @@
   async function addToCart() {
     cartLoading = true;
     let variantId;
-    let cartId;
+    let cartId;;
+    localStorage.setItem('cartId', JSON.stringify(data.body.product.id));
 
-    if (typeof window !== 'undefined') {
+    if (window !== 'undefined') {
+      console.log('Selected Options:', cartId);
+      console.log('Selected Options:', data);
       cartId = JSON.parse(localStorage.getItem('cartId'));
     }
-
+    
     data.body.product.variants.edges.forEach((variant) => {
       let result = variant.node.selectedOptions.every((option) => {
         return selectedOptions[option.name] === option.value;
@@ -50,10 +53,11 @@
       }
     });
 
-    await fetch('/cart.json', {
+    let res = await fetch('/cart.json', {
       method: 'PATCH',
       body: JSON.stringify({ cartId: cartId, variantId: variantId })
     });
+    console.log('Add to cart response:', res);
     // Wait for the API to finish before updating cart items
     await getCartItems();
 

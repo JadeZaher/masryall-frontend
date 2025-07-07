@@ -1,9 +1,8 @@
 <script>
   import { page } from '$app/stores';
   import Icons from '$components/Icons.svelte';
-  import { cartQuantity } from '../store';
   import SearchBar from '$components/SearchBar.svelte';
-
+  import { cartQuantity } from '../stores/cart.svelte.js';
   let currentRoute = $derived($page.url.pathname);
 
   let showMenu = $state(false);
@@ -67,7 +66,7 @@
         data-test="cart-quantity"
         class="absolute bottom-0 left-0 -ml-3 -mb-3 flex h-5 w-5 items-center justify-center rounded-full border border-black bg-white text-xs text-black"
       >
-        {$cartQuantity}
+        {cartQuantity()}
       </div>
     </button>
     <button
@@ -93,7 +92,7 @@
         <div class="flex w-full items-center justify-between">
           <button
             aria-label="Close menu"
-            onclick={closeCart}
+            onclick={() => { showMenu = false; }}
             class="cursor-pointer"
           >
             <Icons strokeColor="#fff" type="close" />
@@ -103,7 +102,7 @@
             <div
               class="absolute bottom-0 left-0 -ml-3 -mb-3 flex h-5 w-5 items-center justify-center rounded-full border border-black bg-white text-xs text-black"
             >
-              {$cartQuantity}
+              {cartQuantity()}
             </div>
           </button>
         </div>

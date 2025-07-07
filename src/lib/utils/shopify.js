@@ -1,10 +1,30 @@
+// Create an empty response object for graceful error handling
+export const emptyShopifyResponse = {
+  products: {
+    edges: []
+  },
+  collections: {
+    edges: []
+  },
+  cart: {
+    lines: {
+      edges: []
+    },
+    estimatedCost: {
+      totalAmount: {
+        amount: "0",
+        currencyCode: "USD"
+      }
+    }
+  }
+};
+
 export async function shopifyFetch({ query, variables }) {
   const endpoint =
     import.meta.env.VITE_SHOPIFY_API_ENDPOINT ||
     'https://next-js-store.myshopify.com/api/2021-10/graphql.json';
   const key =
     import.meta.env.VITE_SHOPIFY_STOREFRONT_API_TOKEN || 'ef7d41c7bf7e1c214074d0d3047bcd7b';
-
 
   try {
     const result = await fetch(endpoint, {
@@ -16,15 +36,34 @@ export async function shopifyFetch({ query, variables }) {
       body: { query, variables } && JSON.stringify({ query, variables })
     });
     
+    if (!result.ok) {
+      console.error('Shopify API error:', result.status);
+      return {
+        status: result.status,
+        body: { data: emptyShopifyResponse }
+      };
+    }
+
+    const json = await result.json();
+    // If there's no data, return empty response object
+    if (!json.data) {
+      console.warn('No data in Shopify response');
+      return {
+        status: json.status || 200,
+        body: { data: emptyShopifyResponse }
+      };
+    }
+
     return {
       status: result.status,
-      body: await result.json()
+      body: json
     };
   } catch (error) {
     console.error('Error:', error);
     return {
       status: 500,
-      error: 'Error receiving data'
+      error: 'Error receiving data',
+      body: { data: emptyShopifyResponse }
     };
   }
 }
@@ -321,19 +360,84 @@ export async function getProduct(handle) {
   });
 }
 
-export async function createCart() {
+export async function createCart(lineItems = []) {
   return shopifyFetch({
     query: `
-      mutation calculateCart($lineItems: [CartLineInput!]) {
-        cartCreate(input: { lines: $lineItems }) {
+      mutation cartCreate($input: CartInput!) {
+        cartCreate(input: $input) {
           cart {
-            checkoutUrl
             id
+            checkoutUrl
+            estimatedCost {
+              totalAmount {
+                amount
+                currencyCode
+              }
+              subtotalAmount {
+                amount
+                currencyCode
+              }
+              totalTaxAmount {
+                amount
+                currencyCode
+              }
+              totalDutyAmount {
+                amount
+                currencyCode
+              }
+            }
+            lines(first: 100) {
+              edges {
+                node {
+                  id
+                  quantity
+                  estimatedCost {
+                    subtotalAmount {
+                      amount
+                      currencyCode
+                    }
+                    totalAmount {
+                      amount
+                      currencyCode
+                    }
+                  }
+                  merchandise {
+                    ... on ProductVariant {
+                      id
+                      title
+                      product {
+                        id
+                        title
+                        handle
+                        images(first: 1) {
+                          edges {
+                            node {
+                              originalSrc
+                              altText
+                              width
+                              height
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+          userErrors {
+            field
+            message
           }
         }
       }
     `,
-    variables: {}
+    variables: {
+      input: {
+        lines: lineItems
+      }
+    }
   });
 }
 

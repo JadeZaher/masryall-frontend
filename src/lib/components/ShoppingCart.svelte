@@ -1,50 +1,88 @@
 <script>
   import Icons from './Icons.svelte';
+  import { cart, updateCartItemQuantity, removeFromCart } from '../stores/cart.svelte.js';
 
-  /** @type {{
-    loading?: boolean,
-    items?: any[],
-    onAddProduct: (item: any) => void,
-    onRemoveProduct: (item: any, quantity: number, lineId: string) => void,
-    onClose: () => void
-  }} */
   let { 
-    loading = $bindable(false), 
+    loading = false, 
     items = [], 
     onAddProduct, 
     onRemoveProduct, 
-    onClose 
+    onClose,
+    onCheckout
   } = $props();
+
+  // Function to get current quantity for an item from the cart rune
+  function getItemQuantity(itemId) {
+    const currentCart = cart();
+    if (currentCart.items) {
+      const foundItem = currentCart.items.find(cartItem => 
+        (cartItem.node?.id === itemId) || 
+        (cartItem.node?.merchandise?.id === itemId) ||
+        (cartItem.variant?.id === itemId)
+      );
+      return foundItem ? (foundItem.node?.quantity || foundItem.quantity || 0) : 0;
+    }
+    return 0;
+  }
 
   function addOneItem(item) {
     loading = true;
-    onAddProduct(item.node.merchandise.id);
+    const currentQuantity = getItemQuantity(item.node.id);
+    updateCartItemQuantity(item.node.id, currentQuantity + 1);
+    
+    // Also call the original handler for Shopify integration
+    if (onAddProduct) {
+      onAddProduct(item.node.merchandise.id);
+    }
+    loading = false;
   }
 
   function removeOneItem(item) {
     loading = true;
-    let quantity = item.node.quantity - 1;
-    onRemoveProduct(
-      item.node.merchandise.id,
-      quantity,
-      item.node.id
-    );
+    const currentQuantity = getItemQuantity(item.node.id);
+    const newQuantity = Math.max(0, currentQuantity - 1);
+    
+    if (newQuantity === 0) {
+      removeFromCart(item.node.id);
+    } else {
+      updateCartItemQuantity(item.node.id, newQuantity);
+    }
+    
+    // Also call the original handler for Shopify integration
+    if (onRemoveProduct) {
+      onRemoveProduct(
+        item.node.merchandise.id,
+        newQuantity,
+        item.node.id
+      );
+    }
+    loading = false;
   }
 
   function removeEntireItem(item) {
     loading = true;
-    onRemoveProduct(
-      item.node.merchandise.id,
-      0,
-      item.node.id
-    );
+    removeFromCart(item.node.id);
+    
+    // Also call the original handler for Shopify integration
+    if (onRemoveProduct) {
+      onRemoveProduct(
+        item.node.merchandise.id,
+        0,
+        item.node.id
+      );
+    }
+    loading = false;
   }
 
   async function checkout() {
-    loading = true;
-    let checkoutUrl = localStorage.getItem('cartUrl');
-    window.open(JSON.parse(checkoutUrl), '_blank');
-    loading = false;
+    if (onCheckout) {
+      onCheckout();
+    } else {
+      loading = true;
+      let checkoutUrl = localStorage.getItem('cartUrl');
+      window.open(JSON.parse(checkoutUrl), '_blank');
+      loading = false;
+    }
   }
 
   function closeCart() {
@@ -60,21 +98,26 @@
 
 <div
   class="absolute inset-0 z-50 flex max-h-screen w-full justify-end overflow-hidden bg-black/50"
-  onclick={closeCart}
-  onkeydown={handleKeyDown}
   role="dialog"
   aria-label="Shopping Cart"
-  tabindex="0"
 >
-  <div class="z-50 w-full bg-black p-6 md:w-1/2 lg:w-1/3 relative">
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <div class="z-50 w-full bg-black p-6 md:w-1/2 lg:w-1/3 relative" onkeydown={handleKeyDown} role="region" aria-label="Shopping Cart Panel">
+    <button
+      class="absolute top-0 left-0 w-full h-full opacity-0 cursor-default"
+      aria-label="Close cart overlay"
+      onclick={closeCart}
+      tabindex="-1"
+      style="z-index: 1;"
+    ></button>
     {#if loading}
-      <div class="absolute inset-0 bg-black/50 z-50"></div>
+      <button type="button" onclick={closeCart} class="text-sm uppercase opacity-80 hover:opacity-100">close</button>
     {/if}
     <div class="mb-6 flex w-full items-center justify-between">
       <div class="text-2xl font-medium">My Cart</div>
       <button onclick={closeCart} class="text-sm uppercase opacity-80 hover:opacity-100">close</button>
     </div>
-    {#if items.length === 0}
+    {#if (cart().items || items).length === 0}
       <div class="mt-20 flex w-full flex-col items-center justify-center overflow-hidden">
         <div class="flex h-16 w-16 items-center justify-center rounded-full bg-white">
           <Icons type="cart" strokeColor="#000" />
@@ -83,7 +126,7 @@
       </div>
     {/if}
     <div class="overflow-y-auto" style="height: 80%;">
-      {#each items as item, i (i)}
+      {#each (cart().items || items) as item, i (i)}
         <div class="mb-2 flex w-full">
           <img
             alt={item.node.merchandise.product.title}
@@ -112,7 +155,7 @@
           </button>
           <div class="flex h-8 w-full border border-white/40">
             <div class="flex h-full items-center px-2">
-              {item.node.quantity}
+              {getItemQuantity(item.node.id)}
             </div>
             <button
               onclick={() => removeOneItem(item)}
@@ -132,7 +175,7 @@
         </div>
       {/each}
     </div>
-    {#if items.length !== 0}
+    {#if (cart().items || items).length !== 0}
       <button
         onclick={checkout}
         class="mt-6 flex w-full items-center justify-center bg-white p-3 text-sm font-medium uppercase text-black opacity-90 hover:opacity-100"

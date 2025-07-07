@@ -3,30 +3,48 @@
   import Header from '$components/Header.svelte';
   import Footer from '$components/Footer.svelte';
   import ShoppingCart from '$components/ShoppingCart.svelte';
-  import { getCartItems } from '../store';
+  import { getCartItems, cart, cartQuantity, initializeCart } from '../lib/stores/cart.svelte.js';
   import { onMount } from 'svelte';
   import { createCart } from '$utils/shopify';
   /** @type {{children?: import('svelte').Snippet}} */
   let { children } = $props();
 
-  let cartId;
-  let checkoutUrl;
-  let cartCreatedAt;
-  let cartItems = $state([]);
+  let cartId = null;
+  let checkoutUrl = null;
+  let cartCreatedAt = null;
   let showCart = $state(false);
-  let loading = $state(false);
+  let loading = false;
 
   onMount(async () => {
     if (typeof window !== 'undefined') {
-      cartId = JSON.parse(localStorage.getItem('cartId'));
-      cartCreatedAt = JSON.parse(localStorage.getItem('cartCreatedAt'));
-      checkoutUrl = JSON.parse(localStorage.getItem('cartUrl'));
+      // Initialize the enhanced cart store
+      initializeCart();
+      
+      try {
+        cartId = JSON.parse(localStorage?.getItem('cartId')) || null;
+      } catch {
+        cartId = null;
+      }
+      try {
+        cartCreatedAt = JSON.parse(localStorage?.getItem('cartCreatedAt')) || null;
+      } catch {
+        cartCreatedAt = null;
+      }
+      try {
+        checkoutUrl = JSON.parse(localStorage?.getItem('cartUrl')) || null;
+      } catch {
+        checkoutUrl = null;
+      }
 
       let currentDate = Date.now();
-      let difference = currentDate - cartCreatedAt;
-      let totalDays = Math.ceil(difference / (1000 * 3600 * 24));
-      let cartIdExpired = totalDays > 6;
-      if (cartId === 'undefined' || cartId === 'null' || cartIdExpired) {
+      if (cartCreatedAt && !isNaN(cartCreatedAt)) {
+        let difference = currentDate - cartCreatedAt;
+        let totalDays = Math.ceil(difference / (1000 * 3600 * 24));
+        let cartIdExpired = totalDays > 6;
+        if (cartId === 'undefined' || cartId === 'null' || cartIdExpired) {
+          await callCreateCart();
+        }
+      } else {
         await callCreateCart();
       }
       await loadCart();
@@ -41,20 +59,34 @@
 
   async function callCreateCart() {
     const cartRes = await createCart();
+    console.log('Cart response:', cartRes);
+    if (cartRes.status !== 200) {
+      console.error('Failed to create cart:', cartRes);
+      return;
+    }
+
+    if (cartRes.body?.errors) {
+      console.error('GraphQL errors creating cart:', cartRes.body.errors);
+      return;
+    }
+
+    if (!cartRes.body?.data?.cartCreate?.cart) {
+      console.error('No cart data returned from createCart mutation:', cartRes.body);
+      return;
+    }
 
     if (typeof window !== 'undefined') {
-      localStorage.setItem('cartCreatedAt', Date.now());
-      localStorage.setItem('cartId', JSON.stringify(cartRes.body?.data?.cartCreate?.cart?.id));
-      localStorage.setItem(
-        'cartUrl',
-        JSON.stringify(cartRes.body?.data?.cartCreate?.cart?.checkoutUrl)
-      );
+      localStorage?.setItem('cartCreatedAt', Date.now());
+      localStorage?.setItem('cartId', JSON.stringify(cartRes.body.data.cartCreate.cart.id));
+      localStorage?.setItem('cartUrl', JSON.stringify(cartRes.body.data.cartCreate.cart.checkoutUrl));
     }
   }
 
   async function loadCart() {
-    const res = await getCartItems();
-    cartItems = res?.body?.data?.cart?.lines?.edges;
+    // Only load cart if we have a valid cartId
+    if (cartId && cartId !== 'undefined' && cartId !== 'null') {
+      await getCartItems();
+    }
   }
 
   async function openCart() {
@@ -71,6 +103,7 @@
   }
 
   async function addToCart(event) {
+    loading = true;
     await fetch('/cart.json', {
       method: 'PATCH',
       body: JSON.stringify({ cartId: cartId, variantId: event.detail.body })
@@ -81,8 +114,16 @@
   }
 
   async function removeProduct(event) {
+    loading = true;
     if (typeof window !== 'undefined') {
-      cartId = JSON.parse(localStorage.getItem('cartId'));
+      try {
+        const storedCartId = localStorage?.getItem('cartId');
+        if (storedCartId && storedCartId !== 'null' && storedCartId !== 'undefined') {
+          cartId = JSON.parse(storedCartId);
+        }
+      } catch (error) {
+        console.error('Error parsing cartId in removeProduct:', error);
+      }
     }
     await fetch('/cart.json', {
       method: 'PUT',
@@ -99,9 +140,9 @@
 </script>
 
 <main class={`${showCart ? 'h-screen' : 'min-h-screen'} text-white overflow-hidden`}>
-  {#if showCart}
+  {#if showCart && !loading}
     <ShoppingCart
-      items={cartItems}
+      items={cart().items || []}
       onClose={hideCart}
       onRemoveProduct={(variantId, quantity, lineId) => 
         removeProduct({
@@ -122,7 +163,6 @@
         })
       }
       onCheckout={getCheckoutUrl}
-      bind:loading
     />
   {/if}
   <Header {openCart} />
