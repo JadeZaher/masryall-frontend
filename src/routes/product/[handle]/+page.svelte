@@ -7,10 +7,10 @@
   /** @type {{data: import('./$types').PageData}} */
   let { data } = $props();
 
-  let selectedOptions = $state(data?.body?.product?.options? data.body.product.options.reduce((acc, option) => ({
+  let selectedOptions = $state(data?.body?.product?.options ? data.body.product.options.reduce((acc, option) => ({
         ...acc,
         [option.name]: option.values[0]
-      }), {}) :  {});
+      }), {}) : {});
   let cartLoading = $state(false);
   let currentImageIndex = $state(0);
 
@@ -34,32 +34,99 @@
 
   async function addToCart() {
     cartLoading = true;
-    let variantId;
-    let cartId;;
-    localStorage.setItem('cartId', JSON.stringify(data.body.product.id));
-
-    if (window !== 'undefined') {
-      console.log('Selected Options:', cartId);
-      console.log('Selected Options:', data);
-      cartId = JSON.parse(localStorage.getItem('cartId'));
-    }
     
+    // Find the selected variant based on selected options
+    let selectedVariant = null;
     data.body.product.variants.edges.forEach((variant) => {
       let result = variant.node.selectedOptions.every((option) => {
         return selectedOptions[option.name] === option.value;
       });
       if (result) {
-        variantId = variant.node.id;
+        selectedVariant = variant.node;
       }
     });
 
-    let res = await fetch('/cart.json', {
-      method: 'PATCH',
-      body: JSON.stringify({ cartId: cartId, variantId: variantId })
-    });
-    console.log('Add to cart response:', res);
-    // Wait for the API to finish before updating cart items
-    await getCartItems();
+    if (selectedVariant) {
+      // Use the cart store's addToCart function with runes
+      addToCartStore(data.body.product, selectedVariant, 1);
+      
+      // Also update the server-side cart for Shopify integration
+      try {
+        let cartId = null;
+        if (typeof window !== 'undefined') {
+          const storedCartId = localStorage.getItem('cartId');
+          if (storedCartId && storedCartId !== 'null' && storedCartId !== 'undefined') {
+            try {
+              cartId = JSON.parse(storedCartId);
+              // Validate that cartId is a string and looks like a Shopify cart ID
+              if (typeof cartId !== 'string' || cartId.trim() === '' || !cartId.startsWith('gid://shopify/Cart/')) {
+                cartId = null;
+              }
+            } catch (parseError) {
+              console.warn('Invalid cartId in localStorage, will create new cart');
+              cartId = null;
+            }
+          }
+        }
+
+        // If no valid cartId exists, create a new cart first
+        if (!cartId) {
+          console.log('No valid cart found, creating new cart...');
+          const createCartRes = await fetch('/cart.json', {
+            method: 'POST'
+          });
+          
+          if (createCartRes.ok) {
+            const createCartData = await createCartRes.json();
+            cartId = createCartData.data?.cartCreate?.cart?.id || createCartData.data?.cart?.id;
+            
+            if (cartId && typeof window !== 'undefined') {
+              localStorage.setItem('cartId', JSON.stringify(cartId));
+              console.log('New cart created with ID:', cartId);
+            } else {
+              throw new Error('Failed to get cart ID from create cart response');
+            }
+          } else {
+            throw new Error(`Failed to create cart: ${createCartRes.statusText}`);
+          }
+        }
+
+        // Now add the item to the cart
+        const res = await fetch('/cart.json', {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ cartId: cartId, variantId: selectedVariant.id, quantity: 1 })
+        });
+        
+        if (res.ok) {
+          console.log('Successfully added to cart');
+          // Sync with Shopify cart data
+          await getCartItems();
+        } else {
+          const errorData = await res.text();
+          console.error('Failed to add to cart:', res.statusText, errorData);
+          
+          // If cart ID is invalid, clear it and try again
+          if (res.status === 400 || res.status === 404) {
+            if (typeof window !== 'undefined') {
+              localStorage.removeItem('cartId');
+              console.log('Cleared invalid cartId, please try adding to cart again');
+            }
+          }
+        }
+      } catch (error) {
+        console.error('Error adding to cart:', error);
+        
+        // Clear potentially invalid cartId on error
+        if (typeof window !== 'undefined') {
+          localStorage.removeItem('cartId');
+        }
+      }
+    } else {
+      console.error('No variant selected');
+    }
 
     cartLoading = false;
   }

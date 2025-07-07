@@ -3,7 +3,14 @@
   import Header from '$components/Header.svelte';
   import Footer from '$components/Footer.svelte';
   import ShoppingCart from '$components/ShoppingCart.svelte';
-  import { getCartItems, cart, cartQuantity, initializeCart } from '../lib/stores/cart.svelte.js';
+  import { 
+    getCartItems, 
+    cart, 
+    cartQuantity, 
+    initializeCart, 
+    initiateCheckout,
+    setCheckoutUrl 
+  } from '../lib/stores/cart.svelte.js';
   import { onMount } from 'svelte';
   import { createCart } from '$utils/shopify';
   /** @type {{children?: import('svelte').Snippet}} */
@@ -75,10 +82,16 @@
       return;
     }
 
+    const newCart = cartRes.body.data.cartCreate.cart;
     if (typeof window !== 'undefined') {
       localStorage?.setItem('cartCreatedAt', Date.now());
-      localStorage?.setItem('cartId', JSON.stringify(cartRes.body.data.cartCreate.cart.id));
-      localStorage?.setItem('cartUrl', JSON.stringify(cartRes.body.data.cartCreate.cart.checkoutUrl));
+      localStorage?.setItem('cartId', JSON.stringify(newCart.id));
+      localStorage?.setItem('cartUrl', JSON.stringify(newCart.checkoutUrl));
+    }
+    
+    // Update the store with the new checkout URL
+    if (newCart.checkoutUrl) {
+      setCheckoutUrl(newCart.checkoutUrl);
     }
   }
 
@@ -97,9 +110,14 @@
     showCart = false;
   }
 
-  function getCheckoutUrl() {
-    window.open(checkoutUrl, '_blank');
-    loading = false;
+  async function handleCheckout() {
+    // Use the enhanced checkout function from the store
+    const result = await initiateCheckout();
+    
+    if (!result.success) {
+      console.error('Checkout failed:', result.error);
+      // Error handling is managed by the store and displayed in the ShoppingCart component
+    }
   }
 
   async function addToCart(event) {
@@ -162,7 +180,7 @@
           }
         })
       }
-      onCheckout={getCheckoutUrl}
+      onCheckout={handleCheckout}
     />
   {/if}
   <Header {openCart} />

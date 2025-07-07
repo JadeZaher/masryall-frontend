@@ -230,54 +230,79 @@ export async function getAllCollections() {
 }
 
 export async function loadCart(cartId) {
+  // Validate required parameters
+  if (!cartId) {
+    throw new Error('cartId is required for loadCart');
+  }
+
+  if (typeof cartId !== 'string' || cartId.trim() === '') {
+    throw new Error('cartId must be a non-empty string');
+  }
+
   return shopifyFetch({
     query: `
         query GetCart($cartId: ID!) {
           cart(id: $cartId) {
+            id
             checkoutUrl
-              estimatedCost {
-                  totalAmount {
-                  amount
-                  }
+            estimatedCost {
+              totalAmount {
+                amount
+                currencyCode
               }
-              lines(first: 100) {
-                  edges {
-                  node {
-                      id
-                      quantity
-                      estimatedCost {
-                      subtotalAmount {
-                          amount
-                          currencyCode
-                      }
-                      totalAmount {
-                          amount
-                          currencyCode
-                      }
-                      }
-                      merchandise {
-                      ... on ProductVariant {
-                          id
-                          title
-                          product {
-                              images(first: 1) {
-                                  edges {
-                                    node {
-                                      originalSrc
-                                      altText
-                                      width
-                                      height
-                                    }
-                                  }
-                                }
-                              title
-                          }
-                      }
-                      }
-                  }
-                  }
+              subtotalAmount {
+                amount
+                currencyCode
+              }
+              totalTaxAmount {
+                amount
+                currencyCode
+              }
+              totalDutyAmount {
+                amount
+                currencyCode
               }
             }
+            lines(first: 100) {
+              edges {
+                node {
+                  id
+                  quantity
+                  estimatedCost {
+                    subtotalAmount {
+                      amount
+                      currencyCode
+                    }
+                    totalAmount {
+                      amount
+                      currencyCode
+                    }
+                  }
+                  merchandise {
+                    ... on ProductVariant {
+                      id
+                      title
+                      product {
+                        id
+                        title
+                        handle
+                        images(first: 1) {
+                          edges {
+                            node {
+                              originalSrc
+                              altText
+                              width
+                              height
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       `,
     variables: { cartId }
@@ -361,6 +386,34 @@ export async function getProduct(handle) {
 }
 
 export async function createCart(lineItems = []) {
+  // Validate lineItems parameter
+  if (!Array.isArray(lineItems)) {
+    throw new Error('lineItems must be an array');
+  }
+
+  // Validate each line item if provided
+  if (lineItems.length > 0) {
+    lineItems.forEach((item, index) => {
+      if (!item || typeof item !== 'object') {
+        throw new Error(`lineItems[${index}] must be an object`);
+      }
+
+      if (!item.merchandiseId) {
+        throw new Error(`lineItems[${index}].merchandiseId is required`);
+      }
+
+      if (typeof item.merchandiseId !== 'string' || item.merchandiseId.trim() === '') {
+        throw new Error(`lineItems[${index}].merchandiseId must be a non-empty string`);
+      }
+
+      if (item.quantity !== undefined) {
+        if (typeof item.quantity !== 'number' || item.quantity <= 0) {
+          throw new Error(`lineItems[${index}].quantity must be a positive number`);
+        }
+      }
+    });
+  }
+
   return shopifyFetch({
     query: `
       mutation cartCreate($input: CartInput!) {
@@ -442,10 +495,211 @@ export async function createCart(lineItems = []) {
 }
 
 export async function updateCart({ cartId, lineId, variantId, quantity }) {
+  // Validate required parameters
+  if (!cartId) {
+    throw new Error('cartId is required for updateCart');
+  }
+
+  if (!lineId) {
+    throw new Error('lineId is required for updateCart');
+  }
+
+  if (quantity === undefined || quantity === null) {
+    throw new Error('quantity is required for updateCart');
+  }
+
+  if (typeof cartId !== 'string' || cartId.trim() === '') {
+    throw new Error('cartId must be a non-empty string');
+  }
+
+  if (typeof lineId !== 'string' || lineId.trim() === '') {
+    throw new Error('lineId must be a non-empty string');
+  }
+
+  if (typeof quantity !== 'number' || quantity < 0) {
+    throw new Error('quantity must be a non-negative number');
+  }
+
+  // Build the line update object
+  const lineUpdate = {
+    id: lineId,
+    quantity: quantity
+  };
+
+  // Only include merchandiseId if provided (for variant changes)
+  if (variantId) {
+    if (typeof variantId !== 'string' || variantId.trim() === '') {
+      throw new Error('variantId must be a non-empty string when provided');
+    }
+    lineUpdate.merchandiseId = variantId;
+  }
+
   return shopifyFetch({
     query: `
       mutation cartLinesUpdate($cartId: ID!, $lines: [CartLineUpdateInput!]!) {
         cartLinesUpdate(cartId: $cartId, lines: $lines) {
+          cart {
+            id
+            checkoutUrl
+            estimatedCost {
+              totalAmount {
+                amount
+                currencyCode
+              }
+              subtotalAmount {
+                amount
+                currencyCode
+              }
+              totalTaxAmount {
+                amount
+                currencyCode
+              }
+              totalDutyAmount {
+                amount
+                currencyCode
+              }
+            }
+            lines(first: 100) {
+              edges {
+                node {
+                  id
+                  quantity
+                  estimatedCost {
+                    subtotalAmount {
+                      amount
+                      currencyCode
+                    }
+                    totalAmount {
+                      amount
+                      currencyCode
+                    }
+                  }
+                  merchandise {
+                    ... on ProductVariant {
+                      id
+                      title
+                      product {
+                        id
+                        title
+                        handle
+                        images(first: 1) {
+                          edges {
+                            node {
+                              originalSrc
+                              altText
+                              width
+                              height
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+          userErrors {
+            field
+            message
+          }
+        }
+      }
+    `,
+    variables: {
+      cartId: cartId,
+      lines: [lineUpdate]
+    }
+  });
+}
+
+export async function addToCart({ cartId, variantId, quantity = 1 }) {
+  // Validate required parameters
+  if (!cartId) {
+    throw new Error('cartId is required for addToCart');
+  }
+
+  if (!variantId) {
+    throw new Error('variantId is required for addToCart');
+  }
+
+  if (typeof cartId !== 'string' || cartId.trim() === '') {
+    throw new Error('cartId must be a non-empty string');
+  }
+
+  if (typeof variantId !== 'string' || variantId.trim() === '') {
+    throw new Error('variantId must be a non-empty string');
+  }
+
+  if (typeof quantity !== 'number' || quantity <= 0) {
+    throw new Error('quantity must be a positive number');
+  }
+
+  return shopifyFetch({
+    query: `
+      mutation addToCart($cartId: ID!, $lines: [CartLineInput!]!) {
+        cartLinesAdd(cartId: $cartId, lines: $lines) {
+          cart {
+            id
+            checkoutUrl
+            estimatedCost {
+              totalAmount {
+                amount
+                currencyCode
+              }
+              subtotalAmount {
+                amount
+                currencyCode
+              }
+              totalTaxAmount {
+                amount
+                currencyCode
+              }
+              totalDutyAmount {
+                amount
+                currencyCode
+              }
+            }
+            lines(first: 100) {
+              edges {
+                node {
+                  id
+                  quantity
+                  estimatedCost {
+                    subtotalAmount {
+                      amount
+                      currencyCode
+                    }
+                    totalAmount {
+                      amount
+                      currencyCode
+                    }
+                  }
+                  merchandise {
+                    ... on ProductVariant {
+                      id
+                      title
+                      product {
+                        id
+                        title
+                        handle
+                        images(first: 1) {
+                          edges {
+                            node {
+                              originalSrc
+                              altText
+                              width
+                              height
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
           userErrors {
             field
             message
@@ -457,48 +711,8 @@ export async function updateCart({ cartId, lineId, variantId, quantity }) {
       cartId: cartId,
       lines: [
         {
-          id: lineId,
           merchandiseId: variantId,
           quantity: quantity
-        }
-      ]
-    }
-  });
-}
-
-export async function addToCart({ cartId, variantId }) {
-
-  return shopifyFetch({
-    query: `
-      mutation addToCart($cartId: ID!, $lines: [CartLineInput!]!) {
-        cartLinesAdd(cartId: $cartId, lines: $lines) {
-          cart {
-            lines(first: 100) {
-              edges {
-                node {
-                  id
-                  quantity
-                  merchandise {
-                    ... on ProductVariant {
-                      product {
-                        title
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    `,
-
-    variables: {
-      cartId: cartId,
-      lines: [
-        {
-          merchandiseId: variantId,
-          quantity: 1
         }
       ]
     }
